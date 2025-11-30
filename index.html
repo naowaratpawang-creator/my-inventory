@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Medical Inventory (Scan & Cloud)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <style>@import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600&display=swap'); body { font-family: 'Sarabun', sans-serif; }</style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+
+    <div id="loading" class="fixed inset-0 bg-gray-900 bg-opacity-50 z-50 flex items-center justify-center hidden">
+        <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-teal-500 border-white"></div>
+    </div>
+
+    <div class="container mx-auto px-4 py-8">
+        <header class="mb-6 text-center">
+            <h1 class="text-2xl font-bold text-teal-700"><i class="fa-solid fa-box-open"></i> คลังอะไหล่ (Online)</h1>
+        </header>
+
+        <div class="bg-white p-4 rounded-lg shadow-md mb-6 flex flex-col gap-3">
+            <div class="flex gap-2">
+                <input type="text" id="searchInput" placeholder="พิมพ์ค้นหา หรือสแกน..." class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-teal-400 outline-none" onkeyup="renderTable()">
+                <button onclick="startScanner()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 whitespace-nowrap">
+                    <i class="fa-solid fa-qrcode"></i> สแกน
+                </button>
+            </div>
+            <button onclick="openModal()" class="w-full bg-teal-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-teal-700">
+                <i class="fa-solid fa-plus"></i> เพิ่มรายการใหม่
+            </button>
+        </div>
+
+        <div class="bg-white rounded-lg shadow-md overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="min-w-full leading-normal">
+                    <thead>
+                        <tr class="bg-gray-100 text-gray-600 text-left text-sm uppercase">
+                            <th class="px-4 py-3">รหัส/ชื่อ</th>
+                            <th class="px-4 py-3 text-center">คงเหลือ</th>
+                            <th class="px-4 py-3 text-center">จัดการ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="inventoryTable"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div id="scannerModal" class="fixed inset-0 bg-black bg-opacity-90 z-50 hidden flex flex-col items-center justify-center p-4">
+        <div class="w-full max-w-sm bg-white rounded-lg overflow-hidden relative">
+            <div id="reader" class="w-full"></div>
+            <button onclick="stopScanner()" class="absolute top-2 right-2 bg-red-500 text-white rounded-full p-2 w-8 h-8 flex items-center justify-center">
+                <i class="fa-solid fa-times"></i>
+            </button>
+            <p class="text-center p-2 text-sm text-gray-500">ชี้กล้องไปที่ Barcode หรือ QR Code</p>
+        </div>
+    </div>
+
+    <div id="itemModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 hidden overflow-y-auto h-full w-full z-40">
+        <div class="relative top-20 mx-auto p-5 border w-11/12 max-w-md shadow-lg rounded-md bg-white">
+            <h3 class="text-lg font-medium text-center mb-4" id="modalTitle">ข้อมูลอะไหล่</h3>
+            <form id="inventoryForm">
+                <input type="hidden" id="editRow">
+                <label class="text-xs text-gray-500">รหัสอะไหล่</label>
+                <input type="text" id="partCode" class="w-full p-2 border rounded mb-2 bg-gray-50" required>
+                
+                <label class="text-xs text-gray-500">ชื่ออะไหล่</label>
+                <input type="text" id="partName" class="w-full p-2 border rounded mb-2" required>
+                
+                <label class="text-xs text-gray-500">ใช้กับเครื่องมือ</label>
+                <input type="text" id="equipment" class="w-full p-2 border rounded mb-2">
+                
+                <div class="flex gap-2">
+                    <div class="w-1/2">
+                        <label class="text-xs text-gray-500">จำนวน</label>
+                        <input type="number" id="quantity" class="w-full p-2 border rounded mb-2" required>
+                    </div>
+                    <div class="w-1/2">
+                        <label class="text-xs text-gray-500">หน่วย</label>
+                        <input type="text" id="unit" class="w-full p-2 border rounded mb-2">
+                    </div>
+                </div>
+                
+                <div class="flex justify-end gap-2 mt-4">
+                    <button type="button" onclick="closeModal()" class="bg-gray-300 px-4 py-2 rounded">ปิด</button>
+                    <button type="submit" class="bg-teal-600 text-white px-4 py-2 rounded">บันทึก</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        // ******************************************************
+        // ⚠️ ใส่ URL ของคุณที่นี่ (อันเดิมที่ใช้ได้แล้ว)
+        // ******************************************************
+        const API_URL = 'https://script.google.com/macros/s/AKfycby6PFVxqwK4E1txpTPTet09SlnDEJhI3tPDlh0NcwljLrcv4zmWDK-UWL5M2aDKWdrOFw/exec';
+
+        let inventoryData = [];
+        let html5QrcodeScanner = null;
+
+        document.addEventListener('DOMContentLoaded', loadData);
+
+        function toggleLoading(show) {
+            document.getElementById('loading').classList.toggle('hidden', !show);
+        }
+
+        async function loadData() {
+            toggleLoading(true);
+            try {
+                const response = await fetch(API_URL);
+                if (!response.ok) throw new Error("Connection failed");
+                inventoryData = await response.json();
+                renderTable();
+            } catch (error) {
+                alert('โหลดข้อมูลไม่สำเร็จ: ' + error.message);
+            } finally {
+                toggleLoading(false);
+            }
+        }
+
+        function renderTable() {
+            const tableBody = document.getElementById('inventoryTable');
+            const searchVal = document.getElementById('searchInput').value.toLowerCase().trim();
+            tableBody.innerHTML = '';
+
+            inventoryData.forEach((item) => {
+                // ค้นหาจาก ชื่อ หรือ รหัส
+                if (item.name.toLowerCase().includes(searchVal) || item.code.toLowerCase().includes(searchVal)) {
+                    const row = `
+                        <tr class="border-b hover:bg-gray-50 text-sm">
+                            <td class="px-4 py-3">
+                                <div class="font-bold text-teal-700">${item.code}</div>
+                                <div class="text-gray-700">${item.name}</div>
+                                <div class="text-xs text-gray-400">${item.equipment}</div>
+                            </td>
+                            <td class="px-4 py-3 text-center">
+                                <span class="font-bold ${item.qty < 5 ? 'text-red-600' : 'text-gray-800'} text-lg">${item.qty}</span>
+                                <div class="text-xs text-gray-500">${item.unit}</div>
+                            </td>
+                            <td class="px-4 py-3 text-center">
+                                <button onclick="prepareEdit('${item.row}')" class="bg-blue-100 text-blue-600 p-2 rounded-full hover:bg-blue-200"><i class="fa-solid fa-pen"></i></button>
+                                <button onclick="deleteData('${item.row}')" class="bg-red-100 text-red-600 p-2 rounded-full hover:bg-red-200 ml-1"><i class="fa-solid fa-trash"></i></button>
+                            </td>
+                        </tr>`;
+                    tableBody.innerHTML += row;
+                }
+            });
+        }
+
+        // --- SCANNER LOGIC ---
+        function startScanner() {
+            document.getElementById('scannerModal').classList.remove('hidden');
+            
+            // เปิดกล้อง
+            html5QrcodeScanner = new Html5Qrcode("reader");
+            html5QrcodeScanner.start(
+                { facingMode: "environment" }, // ใช้กล้องหลัง
+                { fps: 10, qrbox: 250 },
+                onScanSuccess
+            ).catch(err => {
+                alert("เปิดกล้องไม่ได้: " + err);
+                stopScanner();
+            });
+        }
+
+        function onScanSuccess(decodedText, decodedResult) {
+            // เมื่อสแกนเจอ
+            stopScanner();
+            document.getElementById('searchInput').value = decodedText; // ใส่ค่าลงช่องค้นหา
+            renderTable(); // กรองตารางทันที
+            
+            // (Option) ถ้าเจอของชิ้นเดียว ให้เด้งหน้าแก้ไขขึ้นมาเลย
+            const foundItem = inventoryData.find(i => i.code === decodedText);
+            if(foundItem) {
+                // หน่วงเวลานิดนึงให้ดูทันว่าค้นหาเจอแล้ว
+                setTimeout(() => prepareEdit(foundItem.row), 500); 
+            } else {
+                alert("ไม่พบรหัสสินค้านี้ในระบบ: " + decodedText);
+            }
+        }
+
+        function stopScanner() {
+            if (html5QrcodeScanner) {
+                html5QrcodeScanner.stop().then(() => {
+                    html5QrcodeScanner.clear();
+                    document.getElementById('scannerModal').classList.add('hidden');
+                }).catch(err => console.log(err));
+            } else {
+                 document.getElementById('scannerModal').classList.add('hidden');
+            }
+        }
+
+        // --- CRUD LOGIC ---
+        document.getElementById('inventoryForm').onsubmit = async function(e) {
+            e.preventDefault();
+            const row = document.getElementById('editRow').value;
+            
+            // เก็บข้อมูลเก่าไว้กรณีอัปเดตหน้าจอทันที (Optimistic UI)
+            const newItem = {
+                row: row,
+                code: document.getElementById('partCode').value,
+                name: document.getElementById('partName').value,
+                equipment: document.getElementById('equipment').value,
+                qty: document.getElementById('quantity').value,
+                unit: document.getElementById('unit').value
+            };
+
+            closeModal();
+            toggleLoading(true);
+
+            await fetch(API_URL, {
+                method: 'POST',
+                body: JSON.stringify({
+                    action: row ? 'edit' : 'add',
+                    ...newItem
+                })
+            });
+
+            await loadData();
+        };
+
+        function prepareEdit(rowId) {
+            const item = inventoryData.find(i => i.row == rowId);
+            document.getElementById('editRow').value = item.row;
+            document.getElementById('partCode').value = item.code;
+            document.getElementById('partName').value = item.name;
+            document.getElementById('equipment').value = item.equipment;
+            document.getElementById('quantity').value = item.qty;
+            document.getElementById('unit').value = item.unit;
+            document.getElementById('itemModal').classList.remove('hidden');
+        }
+
+        async function deleteData(rowId) {
+            if(!confirm('ยืนยันการลบ?')) return;
+            toggleLoading(true);
+            await fetch(API_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'delete', row: rowId })
+            });
+            await loadData();
+        }
+
+        function openModal() {
+            document.getElementById('inventoryForm').reset();
+            document.getElementById('editRow').value = '';
+            document.getElementById('itemModal').classList.remove('hidden');
+        }
+        function closeModal() {
+            document.getElementById('itemModal').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
